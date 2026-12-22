@@ -5,6 +5,8 @@
 
 mkdir -p ${EPG}
 
+EITDUMP="$(dirname $0)/eitdump"
+
 IFS="
 "
 
@@ -27,9 +29,6 @@ while true; do
   elif [ -z "`which dvbv5-zap`" ]; then
     log "Error: dvbv5-zap is missing. Aborting."
     exit 1
-  elif [ -z "`which dvbsnoop`" ]; then
-    log "Error: dvbsnoop is missing. Aborting."
-    exit 1
   fi
 
   log "Scanning channels."
@@ -49,7 +48,8 @@ while true; do
     dvbv5-zap -c ${CHANNELS_CONF} -I zap -r "${CHANNEL_NAME}" >/dev/null 2>&1 &
     ZAP_PID=$!
 
-    timeout -k 70s 60s dvbsnoop -s sec -b 0x12 -N 1000 > "${EPG}/${SERVICE_ID}.eit"
+    # dump 1000 SI mode (sec) packets, PID 0x12 (EPG)
+    timeout -k 70s 60s "${EITDUMP}" -p 0x12 -N 1000 > "${EPG}/${SERVICE_ID}.eit"
     kill ${ZAP_PID}
 
     log $(node `dirname $0`/js/epg-weaver.js ${EPG})

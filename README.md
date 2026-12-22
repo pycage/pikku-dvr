@@ -1,6 +1,6 @@
 # Pikku-DVR
 
-*Copyright (c) 2019 - 2025 Martin Grimme*
+*Copyright (c) 2019 - 2026 Martin Grimme*
 
 Just a tiny (finnish: pikku) digital video recorder for the Linux command line.
 
@@ -12,10 +12,10 @@ Just a tiny (finnish: pikku) digital video recorder for the Linux command line.
 
 * Linux with a working setup of DVB-capturing hardware.
 * bash (who doesn't have this?)
-* DVB-related tools:
-  * dvbv5-zap
-  * dvbsnoop
+* dvbv5-zap
 * ffmpeg built with MP4 support
+* gcc
+* Linux DVB headers (usually contained in the kernel-headers)
 * nodejs
 
 ## 2 What's in the Box
@@ -24,9 +24,11 @@ Just a tiny (finnish: pikku) digital video recorder for the Linux command line.
 * `pdvr`: The *Pikku-DVR* frontend
 * `core`: Contains the various components that make up *Pikku-DVR*
 * `README.md`: The README file you are currently reading
+* `build.sh`: Builds the binaries.
 
 ## 3 Setup
 
+Build the binaries by running `build.sh`.
 Copy the file `config.example` over to `config` and adjust its contents
 to your needs. You may at least want to adjust the
 path to your DVB `channels.conf` file in ZAP format (which you can create with `w_scan` for example).
