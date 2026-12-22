@@ -12,6 +12,7 @@ Just a tiny (finnish: pikku) digital video recorder for the Linux command line.
 
 * Linux with a working setup of DVB-capturing hardware.
 * bash (who doesn't have this?)
+* dialog (optional; required for the console-based EPG browser)
 * dvbv5-zap
 * ffmpeg built with MP4 support
 * gcc
@@ -97,6 +98,4 @@ Use `pdvr epg` to browse the EPG and select shows for recording:
     # pdvr epg
 
 This will open the EPG console interface.
-
-Use the cursor keys to navigate channels and shows and press [R] to schedule a recording for the currently selected show.
 

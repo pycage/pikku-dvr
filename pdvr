@@ -155,8 +155,7 @@ show)
   ;;
 
 epg)
-  CWD=`cd $(dirname $0); pwd`
-  node `dirname $0`/core/js/epg-browser.js ${CWD}/`basename $0`
+  bash "$(dirname "$0")/core/pdvr-browser"
   ;;
 
 get-epg)

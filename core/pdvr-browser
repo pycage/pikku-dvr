@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+
+CWD="$(cd "$(dirname "$0")/.." && pwd)"
+PDVR="${CWD}/pdvr"
+DATA_HELPER="${CWD}/core/js/epg-helper.js"
+
+if ! command -v dialog >/dev/null 2>&1; then
+    echo "Error: the 'dialog' tool is required." >&2
+    echo "Install dialog and run 'pdvr epg' again." >&2
+    exit 1
+fi
+
+if [[ ! -x "${PDVR}" ]]; then
+    echo "Error: cannot find executable Pikku-DVR command: ${PDVR}" >&2
+    exit 1
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+    echo "Error: Node.js is required to read the EPG data." >&2
+    exit 1
+fi
+
+if ! test -t 0; then
+    echo "Error: pdvr-browser requires an interactive terminal." >&2
+    exit 1
+fi
+
+TMP_DIR="$(mktemp -d)" || {
+    echo "Error: could not create a temporary directory." >&2
+    exit 1
+}
+trap 'rm -rf "${TMP_DIR}"' EXIT
+
+EPG_FILE="${TMP_DIR}/epg.json"
+CHANNELS_FILE="${TMP_DIR}/channels.conf"
+RECORDINGS_FILE="${TMP_DIR}/recordings.txt"
+
+refresh_data()
+{
+    if ! "${PDVR}" get-epg >"${EPG_FILE}"; then
+        echo "Error: could not retrieve the EPG." >&2
+        return 1
+    fi
+
+    if ! "${PDVR}" get-channels >"${CHANNELS_FILE}"; then
+        echo "Error: could not retrieve the channel list." >&2
+        return 1
+    fi
+
+    if ! "${PDVR}" get-recordings >"${RECORDINGS_FILE}"; then
+        echo "Error: could not retrieve scheduled recordings." >&2
+        return 1
+    fi
+
+    if ! node "${DATA_HELPER}" validate "${EPG_FILE}" >/dev/null; then
+        echo "Error: the EPG is not valid JSON." >&2
+        return 1
+    fi
+}
+
+if ! refresh_data; then
+    exit 1
+fi
+
+while true; do
+    CHANNEL_ARGS=()
+    CHANNEL_SERVICE_IDS=()
+    CHANNEL_NAMES=()
+    while IFS=$'\t' read -r service_id channel_name; do
+        [[ -n "${service_id}" && -n "${channel_name}" ]] || continue
+        CHANNEL_ARGS+=("${channel_name}" "")
+        CHANNEL_SERVICE_IDS+=("${service_id}")
+        CHANNEL_NAMES+=("${channel_name}")
+    done < <(node "${DATA_HELPER}" channels "${CHANNELS_FILE}")
+
+    if ((${#CHANNEL_ARGS[@]} == 0)); then
+        dialog --backtitle "Pikku-DVR" --title "EPG" \
+            --msgbox "No channels were found in the channel and EPG lists." 8 60
+        exit 0
+    fi
+
+    if [[ -z "${selected_channel:-}" ]]; then
+        selected_channel="${CHANNEL_ARGS[0]}"
+    fi
+
+    selected_channel=$(
+        dialog --backtitle "Pikku-DVR" --title "EPG - Channels" \
+            --ok-label "Select" --cancel-label "Exit" \
+            --default-item "${selected_channel}" \
+            --menu "Select a channel:" 20 70 12 \
+            "${CHANNEL_ARGS[@]}" \
+            3>&1 1>&2 2>&3
+    )
+    channel_status=$?
+
+    if ((channel_status != 0)); then
+        exit 0
+    fi
+
+    selected_channel_name="${selected_channel}"
+    selected_service_id=""
+    for channel_index in "${!CHANNEL_NAMES[@]}"; do
+        if [[ "${CHANNEL_NAMES[${channel_index}]}" == "${selected_channel}" ]]; then
+            selected_service_id="${CHANNEL_SERVICE_IDS[${channel_index}]}"
+            break
+        fi
+    done
+    if [[ -z "${selected_service_id}" ]]; then
+        dialog --backtitle "Pikku-DVR" --title "Error" \
+            --msgbox "Could not identify the selected channel." 8 60
+        continue
+    fi
+    selected_event=""
+
+    while true; do
+        EVENT_ARGS=()
+        selected_event_base="${selected_event% -}"
+        selected_event_base="${selected_event_base% |}"
+        while IFS=$'\t' read -r event_tag label; do
+            [[ -n "${event_tag}" ]] || continue
+            EVENT_ARGS+=("${event_tag}" "${label}")
+            event_tag_base="${event_tag% -}"
+            event_tag_base="${event_tag_base% |}"
+            if [[ -n "${selected_event_base}" && "${event_tag_base}" == "${selected_event_base}" ]]; then
+                selected_event="${event_tag}"
+            fi
+        done < <(node "${DATA_HELPER}" events "${EPG_FILE}" "${RECORDINGS_FILE}" "${selected_service_id}" "${selected_channel_name}")
+
+        if ((${#EVENT_ARGS[@]} == 0)); then
+            dialog --backtitle "Pikku-DVR" --title "${selected_channel_name}" \
+                --msgbox "No EPG items are available for this channel." 8 60
+            break
+        fi
+
+        if [[ -z "${selected_event}" ]]; then
+            selected_event="${EVENT_ARGS[0]}"
+        fi
+
+        selected_event=$(
+            dialog --backtitle "Pikku-DVR" --title "${selected_channel_name}" \
+                --ok-label "Info" --cancel-label "Back" \
+                --extra-button --extra-label "Rec On/Off" \
+                --default-item "${selected_event}" \
+                --menu "" 22 76 14 \
+                "${EVENT_ARGS[@]}" \
+                3>&1 1>&2 2>&3
+        )
+        event_status=$?
+
+        if ((event_status != 0 && event_status != 3)); then
+            break
+        fi
+
+        if ((event_status == 3)); then
+            IFS=$'\t' read -r event_start event_duration recording_name recorded \
+                < <(node "${DATA_HELPER}" action "${EPG_FILE}" "${RECORDINGS_FILE}" \
+                    "${selected_service_id}" "${selected_channel_name}" "${selected_event}")
+
+            if [[ "${recorded}" == "recorded" ]]; then
+                if "${PDVR}" cancel "${event_start}" >/dev/null 2>&1; then
+                    if ! refresh_data >/dev/null 2>&1; then
+                        dialog --backtitle "Pikku-DVR" --title "Error" \
+                            --msgbox "Recording was cancelled, but the EPG could not be refreshed." 8 68
+                        exit 1
+                    fi
+                else
+                    dialog --backtitle "Pikku-DVR" --title "Error" \
+                        --msgbox "Could not cancel the recording." 8 60
+                fi
+            else
+                if ! conflict_details="$(node "${DATA_HELPER}" conflict "${EPG_FILE}" \
+                    "${RECORDINGS_FILE}" "${selected_service_id}" \
+                    "${selected_channel_name}" "${selected_event}" 2>/dev/null)"; then
+                    dialog --backtitle "Pikku-DVR" --title "Error" \
+                        --msgbox "Could not check for recording conflicts." 8 60
+                elif [[ -n "${conflict_details}" ]]; then
+                    dialog --backtitle "Pikku-DVR" --title "Recording Conflict" \
+                        --msgbox "
+There is already a recording scheduled on another channel:
+
+${conflict_details}" 12 72
+                else
+                    schedule_time="$(date -d "@${event_start}" "+%Y/%m/%d %H:%M:%S")"
+                    if "${PDVR}" record "${schedule_time}" "${event_duration}" \
+                        "${selected_channel_name}" "${recording_name}" >/dev/null 2>&1; then
+                        if ! refresh_data >/dev/null 2>&1; then
+                            dialog --backtitle "Pikku-DVR" --title "Error" \
+                                --msgbox "Recording was scheduled, but the EPG could not be refreshed." 8 68
+                            exit 1
+                        fi
+                    else
+                        dialog --backtitle "Pikku-DVR" --title "Error" \
+                            --msgbox "Could not schedule the recording." 8 60
+                    fi
+                fi
+            fi
+            continue
+        fi
+
+        info_title="$(node "${DATA_HELPER}" title "${EPG_FILE}" "${RECORDINGS_FILE}" \
+            "${selected_service_id}" "${selected_channel_name}" "${selected_event}")"
+        node "${DATA_HELPER}" details "${EPG_FILE}" "${RECORDINGS_FILE}" \
+            "${selected_service_id}" "${selected_channel_name}" "${selected_event}" \
+            >"${TMP_DIR}/details.txt"
+
+        if ! dialog --backtitle "Pikku-DVR" --title "${info_title}" \
+            --ok-label "Close" \
+            --msgbox "$(cat "${TMP_DIR}/details.txt")" 20 76; then
+            break
+        fi
+    done
+done
