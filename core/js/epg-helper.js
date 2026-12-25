@@ -111,8 +111,10 @@ function formatTime(timestamp, format)
 
 function eventTag(event)
 {
+    const duration = Math.round(Number(event.duration) / 60);
+    const durationText = duration > 999 ? "..." : String(duration).padStart(3, " ");
     return formatTime(event.start, { dateStyle: "short", timeStyle: "short" })
-        .replace(",", "");
+        .replace(",", "") + " (" + durationText + " min)";
 }
 
 function findEvent(tag)
