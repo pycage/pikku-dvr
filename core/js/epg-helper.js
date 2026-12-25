@@ -64,17 +64,31 @@ function readEvents()
         })
         .sort((a, b) => a.start - b.start);
 
+    const uniqueEvents = [];
+    const latestStartByDescription = new Map();
+    events.forEach(event =>
+    {
+        const key = JSON.stringify([event.name, event.text]);
+        const previousStart = latestStartByDescription.get(key);
+        if (previousStart !== undefined && Number(event.start) - previousStart <= 5 * 60)
+        {
+            return;
+        }
+        latestStartByDescription.set(key, Number(event.start));
+        uniqueEvents.push(event);
+    });
+
     const scheduled = new Set();
     recordings.filter(recording => recording.channel === channelName).forEach(recording =>
     {
         const middle = recording.start + recording.duration / 2;
-        const event = events.find(item =>
+        const event = uniqueEvents.find(item =>
             item.start <= middle && item.start + item.duration >= middle
         );
         if (event) scheduled.add(event.eventId);
     });
 
-    return events.map(event =>
+    return uniqueEvents.map(event =>
     {
         const start = Number(event.start);
         const end = start + Number(event.duration);
