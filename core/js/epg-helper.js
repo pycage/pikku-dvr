@@ -126,7 +126,9 @@ case "events":
         const day = formatTime(event.start, { dateStyle: "short" }).replace(",", "");
         const separator = event.conflict ? " |" : previousDay && day !== previousDay ? " -" : "";
         previousDay = day;
-        const label = (event.recorded ? "[REC] " : "") + event.name;
+        const shortDescription = event.text.replace(/\0/g, " ").trim();
+        const description = shortDescription ? " (" + shortDescription + ")" : "";
+        const label = (event.recorded ? "[REC] " : "") + event.name + description;
         console.log(eventTag(event) + separator + "\t" + label);
     });
     break;
